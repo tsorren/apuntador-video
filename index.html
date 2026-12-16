@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apuntador</title>
+<link rel="icon" href="data:,">
+<style>
+  /* Tokens: única fuente de color, tamaño, espacio y radio (dirección de arte en el plan de la spec 023). */
+  :root {
+    --fondo: #f3f1ec; --papel: #fbfaf7; --tinta: #1f2430; --gris: #5b6170; --celeste: #6cb4ee;
+    --azul: #1e5b8c; --ladrillo: #a3332a; --piedra: #e4e1da; --blanco: #ffffff; --velo: rgb(243 241 236 / .88);
+    --texto: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    /* La frase crece con el ancho: unos 40 caracteres por renglón en cualquier pantalla. */
+    --t-frase: clamp(26px, 1.9vw + 14px, 50px); --t-siguiente: clamp(17px, .5vw + 13px, 22px);
+    --t-cuerpo: 16px; --t-chico: 14px; --t-mini: 12px; --t-titulo: 18px; --t-cuenta: 200px;
+    --t-pantalla: clamp(18px, 4.2cqi, 56px); /* relativo al ancho del video: la idea de la banda escala con él */
+    --e1: 4px; --e2: 8px; --e3: 12px; --e4: 16px; --e5: 24px;
+    --hilo: 1px; --raya: 2px; --radio: 8px; --radio-guia: 18%; --borde: var(--hilo) solid var(--piedra); --foco: 3px solid var(--azul);
+    --separa-foco: 2px; --alto-linea: 40px; --alto-barra: 6px; --margen-pantalla: 8cqi; --renglones-frase: 2.4em; --medida-frase: 40ch; --medida-siguiente: 24ch; --ancho-ayuda: 640px; --ancho-lateral: 300px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--fondo); color: var(--tinta); font: var(--t-cuerpo)/1.45 var(--texto); }
+  :focus-visible { outline: var(--foco); outline-offset: var(--separa-foco); }
+  /* Los input de archivo quedan fuera de la vista pero en el orden de Tab: el foco se ve en su etiqueta. */
+  .oculto { position: absolute; width: var(--hilo); height: var(--hilo); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2) var(--e4); padding: var(--e2) var(--e5); }
+  h1 { font-size: var(--t-titulo); font-weight: 600; margin: 0 auto 0 0; }
+  h2 { font-size: var(--t-cuerpo); font-weight: 600; margin: 0 0 var(--e2); }
+  select { font: inherit; padding: var(--e1) var(--e2); border: var(--borde); border-radius: var(--radio); background: var(--papel); color: var(--tinta); max-width: 100%; }
+  .b { display: inline-block; font: 600 var(--t-chico)/1.2 var(--texto); padding: var(--e2) var(--e4); border-radius: var(--radio);
+       border: var(--hilo) solid var(--azul); background: var(--papel); color: var(--azul); cursor: pointer; text-decoration: none; }
+  .b.principal { background: var(--azul); color: var(--blanco); }
+  .b:disabled { opacity: .45; cursor: not-allowed; }
+  label.b:has(:focus-visible) { outline: var(--foco); outline-offset: var(--separa-foco); }
+  .caja { background: var(--papel); border: var(--borde); border-radius: var(--radio); padding: var(--e3) var(--e4); }
+
+  /* Sin cronograma: solo cómo usarla. */
+  /* La ayuda y el aviso del cronograma comparten columna: el error queda junto a lo que explica cómo seguir. */
+  #ayuda, #aviso { width: min(var(--ancho-ayuda), calc(100% - 2 * var(--e3))); margin-left: auto; margin-right: auto; }
+  #ayuda { margin-top: var(--e5); margin-bottom: var(--e5); }
+  #ayuda ol { margin: 0; padding-left: var(--e5); }
+  #ayuda li + li { margin-top: var(--e2); }
+  body.arrastrando #ayuda { outline: var(--foco); }
+  #aviso { margin-top: var(--e3); margin-bottom: 0; color: var(--ladrillo); font-size: var(--t-chico); }
+  #aviso:empty { display: none; }
+
+  /* Desde 900 px la página entra en una pantalla sin scroll: la frase arriba (cerca de la cámara de la notebook, para
+     leer sin bajar la mirada), el video con todo el alto que sobra y, al costado, la cámara y los botones. */
+  body { display: flex; flex-direction: column; min-height: 100dvh; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--ancho-lateral);
+         gap: var(--e4) var(--e5); padding: 0 var(--e5) var(--e4); }
+  .izq { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--e3); min-width: 0; min-height: 0; }
+  aside { display: flex; flex-direction: column; gap: var(--e3); min-width: 0; min-height: 0; overflow-y: auto; }
+
+  /* Lo que se ve: el video del tramo o, sin video, la idea de la banda. El escenario (video y línea de tiempo) toma
+     el mayor 16:9 que entra en el lugar libre; la línea de tiempo tiene su mismo ancho, como barra de avance. */
+  #zona { min-height: 0; container-type: size; }
+  #escenario { width: min(100cqw, (100cqh - var(--alto-linea) - var(--e2)) * 16 / 9); display: flex; flex-direction: column; gap: var(--e2); }
+  #pantalla-box { position: relative; width: 100%; aspect-ratio: 16 / 9; container-type: inline-size;
+                  background: var(--papel); border: var(--borde); border-radius: var(--radio); overflow: hidden; display: grid; place-items: center; }
+  #previa { width: 100%; height: 100%; object-fit: contain; background: var(--tinta); }
+  #pantalla { margin: 0; padding: 0 var(--margen-pantalla); font-size: var(--t-pantalla); line-height: 1.2; font-weight: 600; text-align: center; }
+  #sin-video { position: absolute; top: var(--e2); left: var(--e3); right: var(--e3); font-size: var(--t-mini); color: var(--gris); }
+
+  /* La frase: lo único grande de la página, sin caja. Reserva dos renglones para que el video no salte entre frases. */
+  #apuntador { display: flex; flex-direction: column; gap: var(--e2); }
+  #actual { font-size: var(--t-frase); line-height: 1.2; font-weight: 500; overflow-wrap: anywhere; min-height: var(--renglones-frase); max-width: var(--medida-frase); }
+  #actual.silencio { color: var(--gris); }
+  .fila { display: flex; align-items: baseline; justify-content: space-between; gap: var(--e2) var(--e4); flex-wrap: wrap; }
+  .tiempos { font-size: var(--t-chico); color: var(--gris); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #faltan { font-weight: 600; color: var(--tinta); margin-left: var(--e2); }
+  #barra { height: var(--alto-barra); background: var(--piedra); border-radius: var(--radio); overflow: hidden; }
+  #barra i { display: block; height: 100%; width: 0; background: var(--azul); }
+  #siguiente { flex: 1 1 var(--medida-siguiente); font-size: var(--t-siguiente); color: var(--gris); }
+
+  /* Línea de tiempo: un clic salta a esa frase. */
+  #linea { position: relative; height: var(--alto-linea); background: var(--piedra); border-radius: var(--radio); overflow: hidden; }
+  #linea button { position: absolute; top: var(--e1); bottom: var(--e1); border: 0; border-radius: var(--e1); padding: 0 var(--e1);
+                  background: var(--papel); color: var(--tinta); font: var(--t-mini) var(--texto); text-align: left;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  #linea button.activa { background: var(--celeste); }
+  #linea button:focus-visible { outline-offset: calc(-1 * var(--separa-foco) - var(--raya)); }
+  #cursor { position: absolute; top: 0; bottom: 0; width: var(--raya); background: var(--ladrillo); pointer-events: none; z-index: 1; }
+
+  /* Cámara: espejo solo en la vista; se graba la imagen sin espejar. */
+  #cam-box { position: relative; aspect-ratio: 16 / 9; background: var(--tinta); border-radius: var(--radio); overflow: hidden; }
+  #cam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #guia { position: absolute; top: 4%; left: 50%; height: 92%; aspect-ratio: 1; transform: translateX(-50%);
+          border: var(--raya) dashed var(--velo); border-radius: var(--radio-guia); pointer-events: none; }
+  #guia span { position: absolute; bottom: var(--e3); left: 0; right: 0; text-align: center; font-size: var(--t-mini); color: var(--blanco); }
+  #sin-camara { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--e4); text-align: center; color: var(--fondo); font-size: var(--t-chico); }
+  #nivel { height: var(--e3); background: var(--piedra); border-radius: var(--radio); overflow: hidden; }
+  #nivel i { display: block; height: 100%; width: 0; background: var(--azul); }
+  #dispositivos { display: flex; flex-direction: column; gap: var(--e2); }
+  #dispositivos:not(:has(select:not([hidden]))) { display: none; }
+  .botones { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: center; }
+  #grabando { color: var(--ladrillo); font-weight: 600; }
+  code { white-space: nowrap; }
+  .consejos summary { font-weight: 600; cursor: pointer; }
+  .consejos ul { margin: var(--e2) 0 0; padding-left: var(--e4); font-size: var(--t-chico); color: var(--gris); }
+
+  #cuenta { position: fixed; inset: 0; display: grid; place-items: center; background: var(--velo);
+            font-size: var(--t-cuenta); font-weight: 600; color: var(--azul); z-index: 9; font-variant-numeric: tabular-nums; }
+
+  @media (min-width: 900px) { body { height: 100dvh; overflow: hidden; } }
+  /* Debajo de 900 px, una columna que se desplaza: frase, video, cámara y botones. */
+  @media (max-width: 899px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    #zona { container-type: normal; }
+    #escenario { width: 100%; }
+    header, main { padding-left: var(--e3); padding-right: var(--e3); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Apuntador</h1>
+  <label class="b principal">Abrir cronograma<input type="file" id="cronograma" class="oculto" accept=".json,application/json"></label>
+  <label id="tramo-box" hidden>Tramo <select id="tramo"></select></label>
+  <label id="archivo-box" class="b" hidden>Video del tramo (opcional)<input type="file" id="archivo" class="oculto" accept="video/*"></label>
+</header>
+<p id="aviso" role="alert"></p>
+
+<section id="ayuda" class="caja">
+  <h2>Cómo se usa</h2>
+  <ol>
+    <li>Abrí el archivo del cronograma (<code>tramos.json</code>) que mandó tu grupo, o arrastralo a esta página.</li>
+    <li>Elegí tu tramo. Si el link trae <code>?tramo=</code>, ya queda elegido.</li>
+    <li>Ensayá sin grabar las veces que quieras. Cuando estés listo, grabá y descargá el archivo.</li>
+    <li>Mandale el archivo a quien arma el video, con el nombre que trae.</li>
+  </ol>
+  <p>El cronograma y lo que grabes quedan en tu computadora: esta página no guarda ni envía nada.</p>
+</section>
+
+<main hidden>
+  <section class="izq">
+    <div id="apuntador" aria-live="polite">
+      <div id="actual"></div>
+      <div id="barra"><i></i></div>
+      <div class="fila"><span id="siguiente"></span><span class="tiempos"><span id="reloj">0:00 / 0:00</span><span id="faltan"></span></span></div>
+    </div>
+    <div id="zona">
+      <div id="escenario">
+        <div id="pantalla-box">
+          <video id="previa" playsinline hidden></video>
+          <small id="sin-video">Sin video, se ve la idea de la banda.</small>
+          <p id="pantalla"></p>
+        </div>
+        <div id="linea" title="Clic en una frase para ensayar desde ahí"><div id="cursor"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div id="cam-box">
+      <video id="cam" autoplay muted playsinline></video>
+      <div id="guia"><span>Tu cara adentro del cuadrado</span></div>
+      <p id="sin-camara" role="status" hidden></p>
+    </div>
+    <div id="nivel" title="Nivel del micrófono"><i></i></div>
+    <div id="dispositivos">
+      <select id="sel-cam" hidden aria-label="Cámara"></select>
+      <select id="sel-mic" hidden aria-label="Micrófono"></select>
+    </div>
+    <div class="botones">
+      <button id="ensayar" class="b">Ensayar sin grabar</button>
+      <button id="grabar" class="b principal" disabled>Grabar</button>
+      <button id="solo-voz" class="b" hidden>Grabar solo la voz</button>
+      <button id="parar" class="b" hidden>Parar</button>
+      <a id="descargar" class="b principal" hidden>Descargar</a>
+      <button id="otra" class="b" hidden>Grabar de nuevo</button>
+      <span id="grabando" hidden>Grabando</span>
+    </div>
+    <details class="caja consejos" open>
+      <summary>Antes de grabar</summary>
+      <ul>
+        <li>Auriculares puestos: el micrófono no tiene que levantar el video.</li>
+        <li>Luz de frente, nunca a tu espalda.</li>
+        <li>Mirá a la cámara al empezar cada frase.</li>
+        <li>Si te trabás, seguí: el tramo se puede grabar de nuevo entero.</li>
+      </ul>
+    </details>
+  </aside>
+</main>
+
+<div id="cuenta" hidden></div>
+
+<script>
+// Sitio de un solo archivo: el cronograma entra por archivo o arrastre y vive solo en memoria; lo grabado se descarga.
+const $ = (id) => document.getElementById(id);
+const VIDEO = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
+const AUDIO = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const muestras = new Uint8Array(512);
+let tramos = [], tramo, modo = "quieto", t0 = 0, base = 0, soloVoz = false;
+let stream, ctx, analizador, fuente, grabador, trozos = [], urlVideo, urlDescarga;
+
+// El reloj manda: performance.now() desde el arranque; el video lo sigue a él.
+const corriendo = () => modo === "ensayo" || modo === "grabando";
+const ahora = () => (corriendo() ? base + (performance.now() - t0) / 1000 : base);
+
+// Un cronograma es la salida de `cronograma`: tramos con id, persona y frases con inicio, dur y dice.
+function esCronograma(d) {
+  return d && Array.isArray(d.tramos) && d.tramos.length > 0 && d.tramos.every((t) =>
+    typeof t.id === "string" && typeof t.persona === "string" && t.largo > 0 && Array.isArray(t.frases) &&
+    t.frases.every((f) => typeof f.inicio === "number" && f.dur > 0 && typeof f.dice === "string"));
+}
+
+async function abrir(archivo) {
+  if (!archivo) return;
+  let d;
+  try { d = JSON.parse(await archivo.text()); } catch { d = null; }
+  if (!esCronograma(d)) {
+    $("aviso").textContent = `«${archivo.name}» no es un cronograma: abrí el tramos.json que mandó tu grupo.`;
+    return;
+  }
+  $("aviso").textContent = "";
+  tramos = d.tramos;
+  document.title = `Apuntador: ${d.titulo || "cronograma"}`;
+  $("tramo").replaceChildren(...tramos.map((t) => new Option(`${t.persona}: ${t.tema}`, t.id)));
+  const pedido = new URLSearchParams(location.search).get("tramo");
+  if (tramos.some((t) => t.id === pedido)) $("tramo").value = pedido;
+  $("ayuda").hidden = true;
+  document.querySelector("main").hidden = $("tramo-box").hidden = $("archivo-box").hidden = false;
+  elegir();
+  habilitar();
+}
+
+function elegir() {
+  tramo = tramos.find((t) => t.id === $("tramo").value);
+  history.replaceState(null, "", "?tramo=" + encodeURIComponent(tramo.id));
+  $("linea").querySelectorAll("button").forEach((b) => b.remove());
+  for (const f of tramo.frases) {
+    const b = document.createElement("button");
+    b.style.left = (f.inicio / tramo.largo) * 100 + "%";
+    b.style.width = (f.dur / tramo.largo) * 100 + "%";
+    b.textContent = f.dice || "(silencio)";
+    b.title = `${mmss(f.inicio)}: ${f.dice}`;
+    b.onclick = () => { if (modo === "quieto" || modo === "ensayo") ensayar(f.inicio); };
+    $("linea").append(b);
+  }
+  base = 0;
+  ponerModo("quieto");
+  mostrar(0);
+}
+
+function ponerModo(m) {
+  modo = m;
+  const ocupado = ["cuenta", "ensayo", "grabando", "parando"].includes(m);
+  $("ensayar").hidden = $("grabar").hidden = ocupado || m === "listo";
+  $("parar").hidden = !corriendo();
+  $("descargar").hidden = $("otra").hidden = m !== "listo";
+  $("grabando").hidden = m !== "grabando";
+  $("tramo").disabled = $("archivo").disabled = $("cronograma").disabled = $("sel-cam").disabled = $("sel-mic").disabled = ocupado;
+}
+
+function mostrar(t) {
+  const fs = tramo.frases;
+  const actual = fs.find((f) => t >= f.inicio && t < f.inicio + f.dur);
+  const prox = fs.find((f) => f.inicio > t);
+  $("actual").textContent = actual ? actual.dice || "(silencio)" : "(silencio)";
+  $("actual").classList.toggle("silencio", !actual || !actual.dice);
+  $("barra").firstElementChild.style.width = actual ? ((t - actual.inicio) / actual.dur) * 100 + "%" : "0";
+  $("siguiente").textContent = prox ? "Después: " + (prox.dice || "(silencio)") : "Fin del tramo.";
+  $("faltan").textContent = prox ? `faltan ${Math.ceil(prox.inicio - t)} s` : "";
+  $("pantalla").textContent = actual ? actual.pantalla || "" : "";
+  $("reloj").textContent = `${mmss(Math.min(t, tramo.largo))} / ${mmss(tramo.largo)}`;
+  $("cursor").style.left = Math.min(t / tramo.largo, 1) * 100 + "%";
+  $("linea").querySelectorAll("button").forEach((b, i) => b.classList.toggle("activa", fs[i] === actual));
+}
+
+function arrancar(desde) {
+  base = desde;
+  t0 = performance.now();
+  if (urlVideo) { $("previa").currentTime = desde; $("previa").play().catch(() => {}); }
+}
+
+function ensayar(desde) {
+  ctx?.resume();
+  ponerModo("ensayo");
+  arrancar(desde);
+}
+
+// Se puede grabar con imagen y voz, o con voz sola si se eligió.
+const listo = () => !!stream && (soloVoz || stream.getVideoTracks().length > 0);
+
+async function grabar() {
+  if (!stream) {
+    ponerModo("cuenta"); // ocupado mientras se abre la cámara
+    await iniciarCamara();
+    if (!listo()) return ponerModo("quieto");
+  }
+  ctx?.resume();
+  base = 0;
+  ponerModo("cuenta");
+  $("cuenta").hidden = false;
+  for (const n of [3, 2, 1]) {
+    $("cuenta").textContent = n;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  $("cuenta").hidden = true;
+  trozos = [];
+  const tipo = (soloVoz ? AUDIO : VIDEO).find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  grabador = new MediaRecorder(stream, { mimeType: tipo, ...(soloVoz ? {} : { videoBitsPerSecond: 2500000 }) });
+  grabador.ondataavailable = (e) => { if (e.data.size) trozos.push(e.data); };
+  grabador.onstop = () => {
+    if (urlDescarga) URL.revokeObjectURL(urlDescarga);
+    urlDescarga = URL.createObjectURL(new Blob(trozos, { type: grabador.mimeType }));
+    const ext = grabador.mimeType.includes("mp4") ? "mp4" : "webm";
+    $("descargar").href = urlDescarga;
+    $("descargar").download = `tramo-${tramo.id}-${tramo.persona.replace(/ /g, "-")}.${ext}`;
+    ponerModo("listo");
+  };
+  grabador.start(1000);
+  ponerModo("grabando");
+  arrancar(0);
+}
+
+function parar() {
+  $("previa").pause();
+  const grababa = modo === "grabando";
+  base = 0;
+  ponerModo(grababa ? "parando" : "quieto");
+  if (grababa) grabador.stop(); // onstop pasa a «listo»
+}
+
+// El estado de la cámara se dice adentro de su caja: el aviso de arriba es del cronograma.
+function camara(texto) {
+  $("sin-camara").textContent = texto;
+  $("sin-camara").hidden = !texto;
+  $("guia").hidden = !!texto;
+  $("solo-voz").hidden = true;
+}
+
+// Antes de pedir la cámara, Grabar está habilitado (es lo que la pide); después, solo si se puede grabar.
+function habilitar() { $("grabar").disabled = $("otra").disabled = !tramo || (stream !== undefined && !listo()); }
+
+// Cámara y micrófono, al tocar Grabar (ensayar no los pide); si la cámara falta o se niega y hay micrófono, se ofrece grabar solo la voz (el montaje la usa
+// sin cuadrado).
+async function iniciarCamara() {
+  stream?.getTracks().forEach((t) => t.stop());
+  const cam = $("sel-cam").value, mic = $("sel-mic").value;
+  camara("Abriendo la cámara y el micrófono…");
+  $("grabar").disabled = true;
+  const audio = { echoCancellation: true, noiseSuppression: true, ...(mic && { deviceId: { exact: mic } }) };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, ...(cam && { deviceId: { exact: cam } }) }, audio });
+    soloVoz = false;
+    camara("");
+  } catch (e) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio });
+      camara(`No se pudo abrir la cámara (${e.message}). Podés grabar solo la voz.`);
+      $("solo-voz").hidden = false;
+    } catch (e2) {
+      stream = null;
+      camara(`No se pudo abrir la cámara ni el micrófono (${e2.message}). Revisá los permisos del navegador y recargá la página.`);
+      habilitar();
+      return;
+    }
+  }
+  $("cam").srcObject = stream;
+  ctx ??= new AudioContext();
+  analizador ??= Object.assign(ctx.createAnalyser(), { fftSize: 512 });
+  fuente?.disconnect();
+  fuente = ctx.createMediaStreamSource(stream);
+  fuente.connect(analizador); // sin conectar a la salida: no te escuchás a vos mismo
+  // Los nombres de los dispositivos solo vienen completos después del permiso.
+  const disp = await navigator.mediaDevices.enumerateDevices();
+  for (const [sel, tipo, pista, nombre] of [
+    [$("sel-cam"), "videoinput", stream.getVideoTracks()[0], "Cámara"],
+    [$("sel-mic"), "audioinput", stream.getAudioTracks()[0], "Micrófono"],
+  ]) {
+    const lista = disp.filter((d) => d.kind === tipo);
+    sel.replaceChildren(...lista.map((d, i) => new Option(d.label || `${nombre} ${i + 1}`, d.deviceId)));
+    sel.value = pista?.getSettings().deviceId ?? "";
+    sel.hidden = lista.length < 2;
+  }
+  habilitar();
+}
+
+function nivel() {
+  if (!analizador) return;
+  analizador.getByteTimeDomainData(muestras);
+  let pico = 0;
+  for (const m of muestras) pico = Math.max(pico, Math.abs(m - 128));
+  $("nivel").firstElementChild.style.width = Math.min(100, (pico / 128) * 140) + "%";
+}
+
+// Un solo bucle con setInterval: sigue andando aunque la pestaña quede de fondo.
+setInterval(() => {
+  nivel();
+  if (!tramo) return;
+  const t = ahora();
+  mostrar(t);
+  if (!corriendo()) return;
+  if (t >= tramo.largo + 1) return parar();
+  const v = $("previa");
+  if (urlVideo && t < v.duration && Math.abs(v.currentTime - t) > 0.3) v.currentTime = t;
+}, 50);
+
+$("cronograma").onchange = () => abrir($("cronograma").files[0]);
+addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("arrastrando"); });
+addEventListener("dragleave", () => document.body.classList.remove("arrastrando"));
+addEventListener("drop", (e) => { e.preventDefault(); document.body.classList.remove("arrastrando"); abrir(e.dataTransfer.files[0]); });
+$("tramo").onchange = elegir;
+$("ensayar").onclick = () => ensayar(0);
+$("grabar").onclick = $("otra").onclick = grabar;
+$("solo-voz").onclick = () => {
+  soloVoz = true;
+  camara("Sin cámara: se graba solo la voz.");
+  habilitar();
+};
+$("parar").onclick = parar;
+$("sel-cam").onchange = $("sel-mic").onchange = iniciarCamara;
+$("archivo").onchange = () => {
+  const f = $("archivo").files[0];
+  if (!f) return;
+  if (urlVideo) URL.revokeObjectURL(urlVideo);
+  urlVideo = URL.createObjectURL(f); // el video queda en la computadora: no se sube a ningún lado
+  $("previa").src = urlVideo;
+  $("previa").hidden = false;
+  $("pantalla").hidden = $("sin-video").hidden = true;
+};
+addEventListener("pointerdown", () => ctx?.resume());
+
+camara("La cámara y el micrófono se abren al tocar «Grabar».");
+</script>
+</body>
+</html>
